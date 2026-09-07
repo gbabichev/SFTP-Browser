@@ -699,7 +699,7 @@ private struct TransferQueueFooter: View {
                     Button {
                         onClearFinished()
                     } label: {
-                        Label("Clear Finished", systemImage: "checkmark.circle")
+                        Label("Clear Finished Transfers", systemImage: "xmark.circle")
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)

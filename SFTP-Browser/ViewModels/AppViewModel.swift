@@ -726,9 +726,6 @@ final class AppViewModel: ObservableObject {
                 let message = status == .cancelled ? nil : userFacingErrorDescription(error)
                 Self.logger.error("Transfer operation finished with \(String(describing: status), privacy: .public). Raw error: \(String(describing: error), privacy: .public). User message: \(message ?? "nil", privacy: .public)")
                 finishTransferJob(operation.id, status: status, errorDescription: message)
-                if status == .failed {
-                    errorMessage = message
-                }
                 if status == .cancelled {
                     await operation.onCancel?()
                 }
