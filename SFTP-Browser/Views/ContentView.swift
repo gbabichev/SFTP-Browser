@@ -253,6 +253,7 @@ struct ContentView: View {
                 connectCurrentConnection()
             }
         }
+        .id(profiles)
     }
 
     private var connectionPanel: some View {
