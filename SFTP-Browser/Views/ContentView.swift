@@ -110,7 +110,6 @@ struct ContentView: View {
         }
         .onChange(of: viewModel.remotePath) { _, remotePath in
             storedRemotePath = remotePath
-            selectedProfileID = matchingProfileID()
         }
     }
 
@@ -537,9 +536,16 @@ struct ContentView: View {
         matchingProfile(
             host: viewModel.host.trimmingCharacters(in: .whitespacesAndNewlines),
             port: viewModel.port,
-            username: viewModel.username.trimmingCharacters(in: .whitespacesAndNewlines),
-            remotePath: normalizedRemotePath(viewModel.remotePath)
+            username: viewModel.username.trimmingCharacters(in: .whitespacesAndNewlines)
         )?.id
+    }
+
+    private func matchingProfile(host: String, port: Int, username: String) -> ConnectionProfile? {
+        profiles.first { profile in
+            profile.host.caseInsensitiveCompare(host) == .orderedSame
+            && profile.port == port
+            && profile.username == username
+        }
     }
 
     private func matchingProfile(host: String, port: Int, username: String, remotePath: String) -> ConnectionProfile? {
@@ -604,8 +610,7 @@ struct ContentView: View {
         guard let profile = matchingProfile(
             host: viewModel.host.trimmingCharacters(in: .whitespacesAndNewlines),
             port: viewModel.port,
-            username: viewModel.username.trimmingCharacters(in: .whitespacesAndNewlines),
-            remotePath: normalizedRemotePath(viewModel.remotePath)
+            username: viewModel.username.trimmingCharacters(in: .whitespacesAndNewlines)
         ) else {
             return
         }
@@ -629,8 +634,7 @@ struct ContentView: View {
         guard let profile = matchingProfile(
             host: viewModel.host.trimmingCharacters(in: .whitespacesAndNewlines),
             port: viewModel.port,
-            username: viewModel.username.trimmingCharacters(in: .whitespacesAndNewlines),
-            remotePath: normalizedRemotePath(viewModel.remotePath)
+            username: viewModel.username.trimmingCharacters(in: .whitespacesAndNewlines)
         ) else {
             return ""
         }

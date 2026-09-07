@@ -46,7 +46,7 @@ Connection details are shown at the top of the window:
 
 The password field includes a small visibility toggle so you can briefly check what you typed before connecting.
 
-Saved profiles are available from the connection menu. Profiles store the server details and remote path. Passwords are stored separately in Keychain.
+Saved profiles are available from the connection menu. Profiles store the server details and a default remote path. Passwords are stored separately in Keychain and are matched by host, port, and username, so browsing to a different path does not prevent reconnection.
 
 ## File Browsing
 
