@@ -306,31 +306,26 @@ struct ContentView: View {
             .controlSize(.small)
 
             HStack(spacing: 8) {
-                Text("Remote Files")
-                    .font(.headline)
+                Image(systemName: "folder")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
 
-                HStack(spacing: 6) {
-                    Image(systemName: "folder")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 16)
-
-                    TextField("Remote Path", text: $viewModel.remotePath)
-                        .textFieldStyle(.plain)
-                        .onSubmit {
-                            submitRemotePath()
-                        }
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color(nsColor: .controlBackgroundColor))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.5)
-                )
-                .frame(maxWidth: .infinity)
+                TextField("Remote Path", text: $viewModel.remotePath)
+                    .textFieldStyle(.plain)
+                    .onSubmit {
+                        submitRemotePath()
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color(nsColor: .controlBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.5)
+                    )
+                    .frame(maxWidth: .infinity)
 
                 Button {
                     viewModel.goUp()
