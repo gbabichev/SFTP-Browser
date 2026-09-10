@@ -188,11 +188,17 @@ scripts/prepare-transfer-conflict-fixtures.sh
 
 ## Changelog
 
+### 1.1.0
+- Removed path from the saved connections, to speed up re-connecting to previous servers.
+- Improved saved profiles.
+- Improved error message status reporting and made the close icon more obvious.
+- Minor tweaks to the path bar to improve the UI.
+
 ### 1.0.2
 - Added a timestamp to each item in the activity monitor.
 
 ### 1.0.1
-- Added cmd+up/down keyboard nav. 
+- Added cmd+up/down keyboard nav.
 - Added refresh and download to right click context menus.
 
 ### 1.0.0
