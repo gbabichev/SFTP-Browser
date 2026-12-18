@@ -18,6 +18,8 @@ struct CitadelSFTPService: SFTPService {
 
     private let chunkSize: UInt32 = 256 * 1024
     private let connectTimeout: TimeAmount = .seconds(8)
+    /// Maximum time a session may go without any progress before it is considered dead.
+    private let stallTimeout: TimeInterval = 30
     private let cleanupDirectoryListBatchSize = 400
     private let knownHostStore: KnownHostStore
 
@@ -79,7 +81,7 @@ struct CitadelSFTPService: SFTPService {
         try await withSFTP(config: config) { sftp in
             var conflicts: [String] = []
             for localURL in localURLs {
-                try Task.checkCancellation()
+                try Self.checkpoint()
                 let relativePath = localURL.lastPathComponent
                 try await collectUploadConflicts(
                     sftp: sftp,
@@ -107,7 +109,7 @@ struct CitadelSFTPService: SFTPService {
             await progress?(TransferProgress(completedBytes: 0, totalBytes: progressTotal))
 
             for localURL in localURLs {
-                try Task.checkCancellation()
+                try Self.checkpoint()
                 let remotePath = appendingRemotePathComponent(remoteDirectoryPath, localURL.lastPathComponent)
                 completedBytes = try await uploadLocalItem(
                     sftp: sftp,
@@ -150,7 +152,7 @@ struct CitadelSFTPService: SFTPService {
         try await withSFTP(config: config) { sftp in
             var conflicts: [String] = []
             for item in remoteItems {
-                try Task.checkCancellation()
+                try Self.checkpoint()
                 try await collectDownloadConflicts(
                     sftp: sftp,
                     item: item,
@@ -188,7 +190,7 @@ struct CitadelSFTPService: SFTPService {
             await progress?(TransferProgress(completedBytes: 0, totalBytes: progressTotal))
 
             for item in remoteItems {
-                try Task.checkCancellation()
+                try Self.checkpoint()
                 let remotePath = appendingRemotePathComponent(remoteDirectoryPath, item.name)
                 let localURL = localDirectoryURL.appendingPathComponent(item.name)
                 completedBytes = try await downloadRemoteItem(
@@ -264,7 +266,7 @@ struct CitadelSFTPService: SFTPService {
         relativePath: String,
         conflicts: inout [String]
     ) async throws {
-        try Task.checkCancellation()
+        try Self.checkpoint()
         if Self.isSymlink(localURL) {
             return
         }
@@ -305,7 +307,7 @@ struct CitadelSFTPService: SFTPService {
         relativePath: String,
         conflicts: inout [String]
     ) async throws {
-        try Task.checkCancellation()
+        try Self.checkpoint()
         if item.isSymlink {
             return
         }
@@ -356,7 +358,7 @@ struct CitadelSFTPService: SFTPService {
             )
             var latestCompletedBytes = completedBytes
             for childURL in childURLs {
-                try Task.checkCancellation()
+                try Self.checkpoint()
                 latestCompletedBytes = try await uploadLocalItem(
                     sftp: sftp,
                     localURL: childURL,
@@ -403,14 +405,15 @@ struct CitadelSFTPService: SFTPService {
             var offset: UInt64 = 0
             var latestCompletedBytes = completedBytes
             while true {
-                try Task.checkCancellation()
+                try Self.checkpoint()
                 let data = localFile.readData(ofLength: Int(chunkSize))
                 guard !data.isEmpty else {
                     break
                 }
 
-                try Task.checkCancellation()
+                try Self.checkpoint()
                 try await remoteFile.write(ByteBuffer(bytes: data), at: offset)
+                Self.activity?.touch()
                 offset += UInt64(data.count)
                 latestCompletedBytes += Int64(data.count)
                 await progress?(TransferProgress(completedBytes: latestCompletedBytes, totalBytes: totalBytes))
@@ -438,7 +441,7 @@ struct CitadelSFTPService: SFTPService {
             let children = try await listRemoteItems(sftp: sftp, path: remotePath)
             var latestCompletedBytes = completedBytes
             for child in children {
-                try Task.checkCancellation()
+                try Self.checkpoint()
                 latestCompletedBytes = try await downloadRemoteItem(
                     sftp: sftp,
                     remotePath: appendingRemotePathComponent(remotePath, child.name),
@@ -489,14 +492,15 @@ struct CitadelSFTPService: SFTPService {
             var offset: UInt64 = 0
             var latestCompletedBytes = completedBytes
             while true {
-                try Task.checkCancellation()
+                try Self.checkpoint()
                 var buffer = try await remoteFile.read(from: offset, length: chunkSize)
+                Self.activity?.touch()
                 let readableBytes = buffer.readableBytes
                 guard readableBytes > 0, let bytes = buffer.readBytes(length: readableBytes) else {
                     break
                 }
 
-                try Task.checkCancellation()
+                try Self.checkpoint()
                 localFile.write(Data(bytes))
                 offset += UInt64(bytes.count)
                 latestCompletedBytes += Int64(bytes.count)
@@ -510,7 +514,7 @@ struct CitadelSFTPService: SFTPService {
         if isDirectory {
             let children = try await listRemoteItems(sftp: sftp, path: remotePath)
             for child in children {
-                try Task.checkCancellation()
+                try Self.checkpoint()
                 try await deleteRemoteItem(
                     sftp: sftp,
                     remotePath: appendingRemotePathComponent(remotePath, child.name),
@@ -533,7 +537,7 @@ struct CitadelSFTPService: SFTPService {
         var listedDirectoryCount = 0
 
         while !pendingPaths.isEmpty {
-            try Task.checkCancellation()
+            try Self.checkpoint()
 
             guard listedDirectoryCount < cleanupDirectoryListBatchSize else {
                 break
@@ -556,7 +560,7 @@ struct CitadelSFTPService: SFTPService {
             }
 
             for child in children.reversed() {
-                try Task.checkCancellation()
+                try Self.checkpoint()
                 let childPath = appendingRemotePathComponent(remotePath, child.name)
 
                 if child.isDirectory {
@@ -593,7 +597,7 @@ struct CitadelSFTPService: SFTPService {
         let children = try await listRemoteItems(sftp: sftp, path: remotePath)
         var totalBytes: Int64 = 0
         for child in children {
-            try Task.checkCancellation()
+            try Self.checkpoint()
             totalBytes += try await remoteItemSize(
                 sftp: sftp,
                 remotePath: appendingRemotePathComponent(remotePath, child.name),
@@ -649,30 +653,76 @@ struct CitadelSFTPService: SFTPService {
         }
     }
 
-    private func withSFTP<Result>(
+    /// Runs `operation` on a fresh SFTP session.
+    ///
+    /// NIO futures are not cancellable, so a dead connection (for example a firewall silently
+    /// dropping packets) would leave `await` calls suspended forever. The operation therefore runs
+    /// in an unstructured task that is raced against task cancellation and a stall watchdog. Whichever
+    /// fires first resolves the call and force-closes the connection, which unblocks the worker.
+    private func withSFTP<Result: Sendable>(
         config: SFTPConnectionConfig,
         _ operation: @escaping @Sendable (SFTPClient) async throws -> Result
     ) async throws -> Result {
-        var settings = SSHClientSettings(
-            host: config.host,
-            port: config.port,
-            authenticationMethod: {
-                .passwordBased(username: config.username, password: config.password)
-            },
-            hostKeyValidator: knownHostStore.validator(host: config.host, port: config.port)
-        )
-        settings.connectTimeout = connectTimeout
+        let connectTimeout = self.connectTimeout
+        let stallTimeout = self.stallTimeout
+        let hostKeyValidator = knownHostStore.validator(host: config.host, port: config.port)
+        let monitor = ActivityMonitor()
+        let race = SessionRace<Result>()
 
-        let client = try await SSHClient.connect(to: settings)
-        do {
-            let result = try await client.withSFTP(operation)
-            try await client.close()
-            return result
-        } catch {
-            try? await client.close()
-            throw error
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Result, any Error>) in
+                guard race.start(continuation) else {
+                    return
+                }
+
+                let worker = Task {
+                    do {
+                        let value: Result = try await Self.$activity.withValue(monitor) {
+                            var settings = SSHClientSettings(
+                                host: config.host,
+                                port: config.port,
+                                authenticationMethod: {
+                                    .passwordBased(username: config.username, password: config.password)
+                                },
+                                hostKeyValidator: hostKeyValidator
+                            )
+                            settings.connectTimeout = connectTimeout
+
+                            let client = try await SSHClient.connect(to: settings)
+                            race.setClient(client)
+                            monitor.touch()
+                            return try await client.withSFTP(operation)
+                        }
+                        race.finish(.success(value))
+                    } catch {
+                        race.finish(.failure(error))
+                    }
+                }
+
+                let watchdog = Task {
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(1))
+                        if monitor.idleDuration > stallTimeout {
+                            Self.logger.error("SFTP session stalled for more than \(stallTimeout, privacy: .public) seconds. Aborting.")
+                            race.finish(.failure(TransferStalledError(seconds: Int(stallTimeout))))
+                            return
+                        }
+                    }
+                }
+
+                race.add(tasks: [worker, watchdog])
+            }
+        } onCancel: {
+            race.finish(.failure(CancellationError()))
         }
     }
+
+    private static func checkpoint() throws {
+        try Task.checkCancellation()
+        activity?.touch()
+    }
+
+    @TaskLocal private static var activity: ActivityMonitor?
 
     nonisolated private static func remoteItem(from component: SFTPPathComponent) -> RemoteItem {
         let permissions = component.attributes.permissions
@@ -842,7 +892,7 @@ private struct TransferPreflightError: LocalizedError {
     }
 }
 
-private struct DSStoreCleanupBatchResult {
+private struct DSStoreCleanupBatchResult: Sendable {
     let result: DSStoreCleanupResult
     let pendingPaths: [String]
 }
@@ -861,5 +911,104 @@ private extension String {
             value.removeLast()
         }
         return value
+    }
+}
+
+struct TransferStalledError: LocalizedError {
+    let seconds: Int
+
+    var errorDescription: String? {
+        "The server stopped responding for \(seconds) seconds, so the operation was aborted. Check the network, VPN, or firewall and try again."
+    }
+}
+
+/// Tracks the last time a session made forward progress.
+private final class ActivityMonitor: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastActivity = Date()
+
+    func touch() {
+        lock.lock()
+        lastActivity = Date()
+        lock.unlock()
+    }
+
+    var idleDuration: TimeInterval {
+        lock.lock()
+        defer { lock.unlock() }
+        return Date().timeIntervalSince(lastActivity)
+    }
+}
+
+/// Resolves a session exactly once, from whichever of worker, watchdog or cancellation comes first,
+/// and tears down the connection and helper tasks when it does.
+private final class SessionRace<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, any Error>?
+    private var earlyResult: Result<Value, any Error>?
+    private var isFinished = false
+    private var tasks: [Task<Void, Never>] = []
+    private var client: SSHClient?
+
+    /// Returns false when the race was already resolved (cancelled before it started).
+    func start(_ continuation: CheckedContinuation<Value, any Error>) -> Bool {
+        lock.lock()
+        if isFinished {
+            let result = earlyResult
+            earlyResult = nil
+            lock.unlock()
+            continuation.resume(with: result ?? .failure(CancellationError()))
+            return false
+        }
+        self.continuation = continuation
+        lock.unlock()
+        return true
+    }
+
+    func add(tasks newTasks: [Task<Void, Never>]) {
+        lock.lock()
+        if isFinished {
+            lock.unlock()
+            newTasks.forEach { $0.cancel() }
+            return
+        }
+        tasks.append(contentsOf: newTasks)
+        lock.unlock()
+    }
+
+    func setClient(_ newClient: SSHClient) {
+        lock.lock()
+        if isFinished {
+            lock.unlock()
+            Task { try? await newClient.close() }
+            return
+        }
+        client = newClient
+        lock.unlock()
+    }
+
+    func finish(_ result: Result<Value, any Error>) {
+        lock.lock()
+        guard !isFinished else {
+            lock.unlock()
+            return
+        }
+        isFinished = true
+        let continuation = self.continuation
+        self.continuation = nil
+        let tasks = self.tasks
+        self.tasks = []
+        let client = self.client
+        self.client = nil
+        if continuation == nil {
+            earlyResult = result
+        }
+        lock.unlock()
+
+        tasks.forEach { $0.cancel() }
+        if let client {
+            Task { try? await client.close() }
+        }
+        continuation?.resume(with: result)
     }
 }
