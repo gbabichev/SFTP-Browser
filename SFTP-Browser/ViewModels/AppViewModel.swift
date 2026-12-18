@@ -151,6 +151,34 @@ final class AppViewModel: ObservableObject {
         return parts.isEmpty ? "Idle" : parts.joined(separator: ", ")
     }
 
+    var hasActivityInProgress: Bool {
+        isBusy || transferJobs.contains { $0.status == .running || $0.status == .queued }
+    }
+
+    /// Asks before interrupting running or queued work. Returns true when nothing is in progress or the user agrees.
+    func confirmInterruptingActivity(continueTitle: String) -> Bool {
+        guard hasActivityInProgress else {
+            return true
+        }
+
+        let transferCount = transferJobs.filter { $0.status == .running || $0.status == .queued }.count
+        var details: [String] = []
+        if transferCount > 0 {
+            details.append(transferCount == 1 ? "1 transfer is running or queued." : "\(transferCount) transfers are running or queued.")
+        }
+        if isBusy {
+            details.append("An operation is in progress (\(busyMessage.trimmingCharacters(in: CharacterSet(charactersIn: ".")))).")
+        }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Stop current activity?"
+        alert.informativeText = details.joined(separator: " ") + " Continuing will cancel it."
+        alert.addButton(withTitle: continueTitle)
+        alert.addButton(withTitle: "Keep Working")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     func toggleConnection() {
         if isConnected {
             disconnect()
@@ -226,6 +254,8 @@ final class AppViewModel: ObservableObject {
 
     func disconnect() {
         cancelAllTransfers()
+        // A hung, non-cancellable operation must not leave the window stuck busy after disconnecting.
+        abortBusyOperation()
         isConnected = false
         items = []
         selectedItemIDs.removeAll()
@@ -235,11 +265,8 @@ final class AppViewModel: ObservableObject {
     /// Stops all in-flight work. Called when this window closes.
     func shutdown() {
         cancelAllTransfers()
-        busyOverlayDelayTask?.cancel()
+        abortBusyOperation()
         transferOverlayDelayTask?.cancel()
-        currentBusyOperationID = nil
-        currentBusyTask?.cancel()
-        currentBusyTask = nil
     }
 
     func refresh() {
@@ -488,8 +515,12 @@ final class AppViewModel: ObservableObject {
             return
         }
 
-        isCancellingBusyOperation = true
         errorMessage = currentBusyCancellationMessage
+        abortBusyOperation()
+    }
+
+    /// Drops the current busy operation and resets all busy UI state, whether or not it is cancellable.
+    private func abortBusyOperation() {
         busyOverlayDelayTask?.cancel()
         busyOverlayDelayTask = nil
         isBusy = false

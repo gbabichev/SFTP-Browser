@@ -41,6 +41,11 @@ struct ContentView: View {
         }
         .frame(minWidth: 720, minHeight: 520)
         .navigationTitle(windowTitle)
+        .background(
+            WindowCloseGuard {
+                viewModel.confirmInterruptingActivity(continueTitle: "Close Window")
+            }
+        )
         .focusedSceneValue(\.sftpBrowserCommandContext, commandContext)
         .overlay {
             if viewModel.isBusyOverlayVisible || viewModel.isTransferOverlayVisible {
@@ -251,7 +256,7 @@ struct ContentView: View {
                     } label: {
                         Label(profile.displayName, systemImage: "person.crop.rectangle")
                     }
-                    .disabled(viewModel.isConnected || viewModel.isBusy)
+                    .disabled(viewModel.isBusy && !viewModel.canCancelBusyOperation)
                 }
             }
 
@@ -275,13 +280,22 @@ struct ContentView: View {
             )
         } primaryAction: {
             if viewModel.isConnected {
-                viewModel.disconnect()
+                if viewModel.confirmInterruptingActivity(continueTitle: "Disconnect") {
+                    viewModel.disconnect()
+                }
             } else if viewModel.canConnect {
                 connectCurrentConnection()
             }
         }
         .help(viewModel.isConnected ? "Disconnect" : "Connect (click arrow for saved profiles)")
-        .id(profiles)
+        // Toolbar menus cache their items; rebuild when anything that affects enabled state changes,
+        // otherwise entries can stay greyed out after disconnecting.
+        .id(MenuIdentity(
+            profiles: profiles,
+            isConnected: viewModel.isConnected,
+            isBusy: viewModel.isBusy,
+            canCancelBusy: viewModel.canCancelBusyOperation
+        ))
     }
 
     private var connectionPanel: some View {
@@ -483,6 +497,19 @@ struct ContentView: View {
     }
 
     private func connect(using profile: ConnectionProfile) {
+        // Picking a profile switches servers: drop any current session or cancellable operation first.
+        if viewModel.isBusy, !viewModel.canCancelBusyOperation {
+            return
+        }
+        guard viewModel.confirmInterruptingActivity(continueTitle: "Switch Server") else {
+            return
+        }
+        if viewModel.isBusy {
+            viewModel.cancelBusyOperation()
+        }
+        if viewModel.isConnected {
+            viewModel.disconnect()
+        }
         apply(profile)
         connectCurrentConnection()
     }
@@ -844,5 +871,66 @@ private extension View {
             RoundedRectangle(cornerRadius: 6)
                 .stroke(Color(nsColor: .separatorColor), lineWidth: 0.75)
         )
+    }
+}
+
+private struct MenuIdentity: Hashable {
+    let profiles: [ConnectionProfile]
+    let isConnected: Bool
+    let isBusy: Bool
+    let canCancelBusy: Bool
+}
+
+/// Asks for confirmation before this view's window closes, while keeping SwiftUI's own window delegate working.
+private struct WindowCloseGuard: NSViewRepresentable {
+    let shouldClose: () -> Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(shouldClose: shouldClose)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            context.coordinator.install(on: view.window)
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.shouldClose = shouldClose
+        context.coordinator.install(on: view.window)
+    }
+
+    final class Coordinator: NSObject, NSWindowDelegate {
+        var shouldClose: () -> Bool
+        private weak var original: NSWindowDelegate?
+
+        init(shouldClose: @escaping () -> Bool) {
+            self.shouldClose = shouldClose
+        }
+
+        func install(on window: NSWindow?) {
+            guard let window, window.delegate !== self else {
+                return
+            }
+            original = window.delegate
+            window.delegate = self
+        }
+
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            guard shouldClose() else {
+                return false
+            }
+            return original?.windowShouldClose?(sender) ?? true
+        }
+
+        override func responds(to aSelector: Selector!) -> Bool {
+            super.responds(to: aSelector) || (original?.responds(to: aSelector) ?? false)
+        }
+
+        override func forwardingTarget(for aSelector: Selector!) -> Any? {
+            original?.responds(to: aSelector) == true ? original : super.forwardingTarget(for: aSelector)
+        }
     }
 }
