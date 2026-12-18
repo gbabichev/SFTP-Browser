@@ -232,6 +232,16 @@ final class AppViewModel: ObservableObject {
         errorMessage = nil
     }
 
+    /// Stops all in-flight work. Called when this window closes.
+    func shutdown() {
+        cancelAllTransfers()
+        busyOverlayDelayTask?.cancel()
+        transferOverlayDelayTask?.cancel()
+        currentBusyOperationID = nil
+        currentBusyTask?.cancel()
+        currentBusyTask = nil
+    }
+
     func refresh() {
         startBusyOperation(message: "Refreshing...") {
             try await self.loadCurrentDirectory()

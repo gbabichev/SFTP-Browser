@@ -7,6 +7,11 @@
 
 import SwiftUI
 
+@MainActor
+private enum WindowRegistry {
+    static var openCount = 0
+}
+
 struct ContentView: View {
     @EnvironmentObject private var aboutController: AboutOverlayController
     @StateObject private var viewModel = AppViewModel()
@@ -95,7 +100,19 @@ struct ContentView: View {
                 }
             )
         }
-        .onAppear(perform: restoreStoredConnection)
+        .onAppear {
+            // Only the first window restores the last-used connection; extra windows start fresh.
+            if WindowRegistry.openCount == 0 {
+                restoreStoredConnection()
+            } else {
+                reloadProfiles()
+            }
+            WindowRegistry.openCount += 1
+        }
+        .onDisappear {
+            WindowRegistry.openCount = max(0, WindowRegistry.openCount - 1)
+            viewModel.shutdown()
+        }
         .onChange(of: viewModel.host) { _, host in
             storedHost = host
             selectedProfileID = matchingProfileID()

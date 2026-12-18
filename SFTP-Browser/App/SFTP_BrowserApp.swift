@@ -16,7 +16,7 @@ struct SFTP_BrowserApp: App {
     @StateObject private var updateCenter = AppUpdateCenter.shared
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "main") {
             ContentView()
                 .environmentObject(aboutController)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -34,6 +34,7 @@ private struct SFTPBrowserCommands: Commands {
     @ObservedObject var aboutController: AboutOverlayController
     @ObservedObject var updateCenter: AppUpdateCenter
     @FocusedValue(\.sftpBrowserCommandContext) private var browserCommandContext
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
@@ -53,11 +54,20 @@ private struct SFTPBrowserCommands: Commands {
 
         CommandGroup(replacing: .newItem) {
             Button {
+                openWindow(id: "main")
+            } label: {
+                Label("New Window", systemImage: "macwindow.badge.plus")
+            }
+            .keyboardShortcut("n", modifiers: .command)
+
+            Divider()
+
+            Button {
                 browserCommandContext?.newFolder()
             } label: {
                 Label("New Folder", systemImage: "folder.badge.plus")
             }
-            .keyboardShortcut("n", modifiers: .command)
+            .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(browserCommandContext?.canCreateFolder != true)
         }
 
