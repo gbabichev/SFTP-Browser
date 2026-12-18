@@ -289,8 +289,8 @@ final class AppViewModel: ObservableObject {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
-        if panel.runModal() == .OK {
-            upload(panel.urls)
+        present(panel) { [weak self] urls in
+            self?.upload(urls)
         }
     }
 
@@ -356,10 +356,12 @@ final class AppViewModel: ObservableObject {
         let selectedItem = selection[0]
         let panel = NSSavePanel()
         panel.nameFieldStringValue = selectedItem.name
-        if panel.runModal() == .OK, let url = panel.url {
-            let remoteFile = remotePath.appendingRemotePathComponent(selectedItem.name)
-            let config = connectionConfig()
-            enqueueTransfer(kind: .download, title: "Downloading \(selectedItem.name)", detail: url.deletingLastPathComponent().path) { progress in
+        let remoteFile = remotePath.appendingRemotePathComponent(selectedItem.name)
+        let config = connectionConfig()
+
+        let startDownload: @MainActor (URL) -> Void = { [weak self] url in
+            self?.enqueueTransfer(kind: .download, title: "Downloading \(selectedItem.name)", detail: url.deletingLastPathComponent().path) { progress in
+                guard let self else { throw CancellationError() }
                 try await self.service.downloadFile(
                     config: config,
                     remoteFilePath: remoteFile,
@@ -367,6 +369,32 @@ final class AppViewModel: ObservableObject {
                     progress: progress
                 )
             }
+        }
+
+        present(panel) { urls in
+            guard let url = urls.first else { return }
+            startDownload(url)
+        }
+    }
+
+    /// Shows a file panel as a sheet on the key window (no standalone title bar or window buttons),
+    /// falling back to a modal panel when there is no window.
+    private func present(_ panel: NSSavePanel, onOK: @escaping @MainActor ([URL]) -> Void) {
+        func selectedURLs() -> [URL] {
+            if let openPanel = panel as? NSOpenPanel {
+                return openPanel.urls
+            }
+            return panel.url.map { [$0] } ?? []
+        }
+
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window) { response in
+                guard response == .OK else { return }
+                let urls = selectedURLs()
+                Task { @MainActor in onOK(urls) }
+            }
+        } else if panel.runModal() == .OK {
+            onOK(selectedURLs())
         }
     }
 
@@ -581,10 +609,13 @@ final class AppViewModel: ObservableObject {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
 
-        guard panel.runModal() == .OK, let folderURL = panel.url else {
-            return
+        present(panel) { [weak self] urls in
+            guard let self, let folderURL = urls.first else { return }
+            self.startFolderDownload(items, to: folderURL)
         }
+    }
 
+    private func startFolderDownload(_ items: [RemoteItem], to folderURL: URL) {
         let config = connectionConfig()
         let sourceRemotePath = remotePath
         let title = items.count == 1 ? "Downloading \(items[0].name)" : "Downloading \(items.count) items"
