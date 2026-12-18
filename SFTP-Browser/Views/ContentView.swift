@@ -40,6 +40,7 @@ struct ContentView: View {
             footer
         }
         .frame(minWidth: 720, minHeight: 520)
+        .navigationTitle(windowTitle)
         .focusedSceneValue(\.sftpBrowserCommandContext, commandContext)
         .overlay {
             if viewModel.isBusyOverlayVisible || viewModel.isTransferOverlayVisible {
@@ -128,6 +129,15 @@ struct ContentView: View {
         .onChange(of: viewModel.remotePath) { _, remotePath in
             storedRemotePath = remotePath
         }
+    }
+
+    private var windowTitle: String {
+        guard viewModel.isConnected else {
+            return "SFTP Browser"
+        }
+        let host = viewModel.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let user = viewModel.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        return user.isEmpty ? host : "\(user)@\(host)"
     }
 
     private var commandContext: SFTPBrowserCommandContext {
@@ -270,43 +280,38 @@ struct ContentView: View {
                 connectCurrentConnection()
             }
         }
+        .help(viewModel.isConnected ? "Disconnect" : "Connect (click arrow for saved profiles)")
         .id(profiles)
     }
 
     private var connectionPanel: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "network")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16)
-
                 TextField("Host", text: $viewModel.host)
+                    .iconFieldStyle("network")
                     .frame(minWidth: 160)
 
                 TextField("Port", value: $viewModel.port, format: .number)
+                    .iconFieldStyle(nil)
                     .frame(width: 68)
 
-                Image(systemName: "person")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16)
-
                 TextField("Username", text: $viewModel.username)
+                    .iconFieldStyle("person")
                     .frame(minWidth: 130)
 
-                HStack(spacing: 4) {
-                    Group {
-                        if isPasswordVisible {
-                            TextField("Password", text: $viewModel.password)
-                        } else {
-                            SecureField("Password", text: $viewModel.password)
-                        }
+                Group {
+                    if isPasswordVisible {
+                        TextField("Password", text: $viewModel.password)
+                    } else {
+                        SecureField("Password", text: $viewModel.password)
                     }
-                    .onSubmit {
-                        if !viewModel.isConnected, viewModel.canConnect {
-                            connectCurrentConnection()
-                        }
+                }
+                .onSubmit {
+                    if !viewModel.isConnected, viewModel.canConnect {
+                        connectCurrentConnection()
                     }
-
+                }
+                .iconFieldStyle("lock") {
                     Button {
                         isPasswordVisible.toggle()
                     } label: {
@@ -319,29 +324,15 @@ struct ContentView: View {
                 }
                 .frame(minWidth: 150)
             }
-            .textFieldStyle(.roundedBorder)
             .controlSize(.small)
 
             HStack(spacing: 8) {
-                Image(systemName: "folder")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16)
-
                 TextField("Remote Path", text: $viewModel.remotePath)
-                    .textFieldStyle(.plain)
+                    .controlSize(.regular)
+                    .iconFieldStyle("folder")
                     .onSubmit {
                         submitRemotePath()
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(Color(nsColor: .controlBackgroundColor))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.5)
-                    )
                     .frame(maxWidth: .infinity)
 
                 Button {
@@ -821,4 +812,37 @@ private struct TransferQueueRow: View {
 
 #Preview {
     ContentView()
+}
+
+private extension View {
+    /// Plain text field with an optional leading icon (and optional trailing accessory) drawn inside a
+    /// rounded, bordered container, so every field in the connection panel looks the same.
+    func iconFieldStyle(_ systemImage: String?) -> some View {
+        iconFieldStyle(systemImage) { EmptyView() }
+    }
+
+    func iconFieldStyle<Trailing: View>(
+        _ systemImage: String?,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(spacing: 6) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14)
+            }
+            textFieldStyle(.plain)
+            trailing()
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(Color(nsColor: .separatorColor), lineWidth: 0.75)
+        )
+    }
 }
