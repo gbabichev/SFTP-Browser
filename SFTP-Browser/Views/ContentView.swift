@@ -93,6 +93,9 @@ struct ContentView: View {
                 onDelete: { profile in
                     delete(profile)
                 },
+                onUpdate: { profile, password in
+                    update(profile, password: password)
+                },
                 onClose: {
                     isProfilesPresented = false
                 }
@@ -142,6 +145,10 @@ struct ContentView: View {
         }
         let host = viewModel.host.trimmingCharacters(in: .whitespacesAndNewlines)
         let user = viewModel.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let profile = matchingProfile(host: host, port: viewModel.port, username: user),
+           !profile.name.isEmpty {
+            return profile.name
+        }
         return user.isEmpty ? host : "\(user)@\(host)"
     }
 
@@ -544,6 +551,15 @@ struct ContentView: View {
         selectedProfileID = profile.id
         passwordStore(for: profile).savePassword(viewModel.password)
         reloadProfiles()
+    }
+
+    private func update(_ profile: ConnectionProfile, password: String?) {
+        profileStore.save(profile)
+        if let password {
+            passwordStore(for: profile).savePassword(password)
+        }
+        reloadProfiles()
+        selectedProfileID = matchingProfileID()
     }
 
     private func delete(_ profile: ConnectionProfile) {
