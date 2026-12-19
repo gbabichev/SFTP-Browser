@@ -188,6 +188,12 @@ scripts/prepare-transfer-conflict-fixtures.sh
 
 ## Changelog
 
+### 1.2.0
+- Added multi-window support. You can now have multiple windows with multiple sessions.
+- Added current connection to the window title.
+- Added profile editing.
+- Fixed stalled transfers freezing the app.
+
 ### 1.1.0
 - Removed path from the saved connections, to speed up re-connecting to previous servers.
 - Improved saved profiles.
